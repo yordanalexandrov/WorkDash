@@ -106,6 +106,35 @@ export function reducedMotion(): boolean {
   return reduceQuery?.matches ?? false;
 }
 
+/** How long a frame may take before the page counts as not drawn. */
+const UNDRAWN_MS = 1000;
+
+/**
+ * Tells whether the page is being drawn, from what it is given of the browser. A window that is hidden or covered gets no
+ * frames, yet may still say it is visible (the desktop app turns background throttling off, and Wayland does not tell of a
+ * covered window). So each call asks for a frame, one at a time, and a frame that does not come says nobody sees the page.
+ */
+export function createDrawnCheck(page: { hidden(): boolean; requestFrame(done: () => void): void; now(): number }): () => boolean {
+  let askedAt: number | null = null;
+  return () => {
+    if (page.hidden()) return false;
+    if (askedAt !== null) return page.now() - askedAt < UNDRAWN_MS;
+    askedAt = page.now();
+    page.requestFrame(() => (askedAt = null));
+    return true;
+  };
+}
+
+/**
+ * Whether the page is being drawn. What moves by itself, without me doing anything, must ask first: an animation started
+ * while there are no frames stays pending, and those of every poll pile up in memory until the window shows again.
+ */
+export const isDrawn = createDrawnCheck({
+  hidden: () => document.hidden,
+  requestFrame: (done) => requestAnimationFrame(done),
+  now: () => performance.now(),
+});
+
 /** The board's gate: `useDashboard` lets snapshots through it, animations that must finish first hold it. */
 const board = createGate<() => void>();
 board.subscribe((render) => render());
@@ -176,7 +205,8 @@ export function layoutPos(el: HTMLElement, root: Element): Pos {
  * An element inside another [data-flip] one (a card in a column) moves by its own offset less its container's, which the container
  * already animates; so a card changing column glides across. An element that came back under a known key (a card that changed
  * column is a new node) glides and skips its entrance. A change of `reset` (a new view) and reduced motion only record positions,
- * and so does scrolling a column, so that the next commit does not glide what only scrolled.
+ * and so does scrolling a column, so that the next commit does not glide what only scrolled. Nothing glides on a page that is
+ * not being drawn (`isDrawn`) either.
  */
 export function useFlip(root: RefObject<HTMLElement | null>, reset?: unknown): void {
   const before = useRef(new Map<string, { pos: Pos; el: HTMLElement }>());
@@ -204,10 +234,12 @@ export function useFlip(root: RefObject<HTMLElement | null>, reset?: unknown): v
     const old = before.current;
     before.current = now;
     if (fresh || reducedMotion()) return;
+    const drawn = isDrawn();
     const positions = (items: typeof now) => new Map([...items].map(([key, { pos }]) => [key, pos]));
     const deltas = flipDeltas(positions(old), positions(now));
     for (const [key, { el }] of now) {
       if (old.has(key) && old.get(key)!.el !== el) skipEntrance(el);
+      if (!drawn) continue;
       const delta = deltas.get(key);
       if (!delta) continue;
       const outer = el.parentElement?.closest<HTMLElement>("[data-flip]");

@@ -3,7 +3,7 @@
 
 import type { ClosedPullRequest, IssueBoardState } from "./api.js";
 import { prKey } from "./detail.js";
-import { issueFlipKey, type Pos, reducedMotion } from "./motion.js";
+import { isDrawn, issueFlipKey, type Pos, reducedMotion } from "./motion.js";
 import { issueKey, sameRepo } from "../../src/domain/repos.js";
 
 /** The keys of the PRs merged since `before`: in `after` as merged and not in `before`; none for the first snapshot (`null`). */
@@ -121,7 +121,7 @@ function fly(el: HTMLElement, keyframes: Keyframe[], options: KeyframeAnimationO
 
 /** Whether particles may go off: not under reduced motion, and not on a page nobody sees. */
 function canBurst(): boolean {
-  return !reducedMotion() && !document.hidden;
+  return !reducedMotion() && isDrawn();
 }
 
 /**
