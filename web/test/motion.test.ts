@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGate, flipDeltas, morphTransform, planLanding, spring, visibleIn } from "../src/motion.js";
+import { createDrawnCheck, createGate, flipDeltas, morphTransform, planLanding, spring, visibleIn } from "../src/motion.js";
 
 /** The points of a linear() easing. */
 function points(easing: string): number[] {
@@ -196,5 +196,69 @@ describe("planLanding", () => {
     expect(pairs[14]!.delay).toBe(252);
     expect(pairs[15]!.delay).toBe(260);
     expect(pairs[19]!.delay).toBe(260);
+  });
+});
+
+describe("createDrawnCheck", () => {
+  /** A page whose frames come only when `frame` is called. */
+  function page() {
+    let frames: (() => void)[] = [];
+    const at = { hidden: false, now: 0, asked: 0 };
+    const isDrawn = createDrawnCheck({
+      hidden: () => at.hidden,
+      requestFrame: (done) => {
+        at.asked += 1;
+        frames.push(done);
+      },
+      now: () => at.now,
+    });
+    const frame = () => {
+      const due = frames;
+      frames = [];
+      for (const done of due) done();
+    };
+    return { at, isDrawn, frame };
+  }
+
+  it("says yes while frames come, however far apart the calls are", () => {
+    const { at, isDrawn, frame } = page();
+    for (let i = 0; i < 3; i++) {
+      expect(isDrawn()).toBe(true);
+      frame();
+      at.now += 60_000;
+    }
+  });
+
+  it("says yes to calls close together, before the frame had time to come", () => {
+    const { at, isDrawn } = page();
+    expect(isDrawn()).toBe(true);
+    at.now += 10;
+    expect(isDrawn()).toBe(true);
+  });
+
+  it("says no once a frame has not come, though the page says it is visible, and asks for no more frames", () => {
+    const { at, isDrawn } = page();
+    isDrawn();
+    for (let i = 0; i < 100; i++) {
+      at.now += 30_000;
+      expect(isDrawn()).toBe(false);
+    }
+    expect(at.asked).toBe(1);
+  });
+
+  it("says yes again when the window shows and the frame comes", () => {
+    const { at, isDrawn, frame } = page();
+    isDrawn();
+    at.now += 30_000;
+    expect(isDrawn()).toBe(false);
+    frame();
+    expect(isDrawn()).toBe(true);
+  });
+
+  it("says no on a hidden page without asking for a frame", () => {
+    const { at, isDrawn } = page();
+    at.hidden = true;
+    expect(isDrawn()).toBe(false);
+    expect(at.asked).toBe(0);
   });
 });
